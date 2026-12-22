@@ -31,7 +31,7 @@ export default async function handler(req, res) {
 
     const { data: enrollment, error: enrollError } = await supabase
       .from('enrollments')
-      .select('id, user_id, player_id, created_at, activity:activities(id, parent_activity_id, name, price, day_of_week, days_of_week, payment_link, sibling_discount_price, sibling_payment_link), player:players(name)')
+      .select('id, user_id, player_id, created_at, terms_accepted_at, activity:activities(id, parent_activity_id, name, price, day_of_week, days_of_week, payment_link, sibling_discount_price, sibling_payment_link), player:players(name)')
       .eq('id', enrollmentId)
       .single()
 
@@ -81,7 +81,9 @@ export default async function handler(req, res) {
     const standingOrderLink = (isSibling && activity.sibling_payment_link) || activity.payment_link || null
 
     const days = getActivityDaysOfWeek(activity)
-    const plan = computeBillingPlan(israelDate(enrollment.created_at), days, effectivePrice)
+    // Registering again reuses the old row, so created_at can be months old;
+    // terms_accepted_at is stamped on every registration.
+    const plan = computeBillingPlan(israelDate(enrollment.terms_accepted_at || enrollment.created_at), days, effectivePrice)
 
     const origin = req.headers.origin || `https://${req.headers.host}`
 

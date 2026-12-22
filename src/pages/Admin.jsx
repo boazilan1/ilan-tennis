@@ -196,7 +196,7 @@ function EnrollmentsTab() {
     setDataLoading(true)
     const [enrollRes, actRes, locRes, subRes] = await Promise.all([
       supabase.from('enrollments').select(`
-        id, status, created_at, activity_id, payment_redirect_at, player_id,
+        id, status, created_at, terms_accepted_at, activity_id, payment_redirect_at, player_id,
         player:players(name, birth_year),
         profile:profiles!enrollments_user_id_fkey(full_name, phone, email)
       `).order('created_at', { ascending: false }),
@@ -412,7 +412,7 @@ function EnrollmentsTab() {
                       const subSt = sub ? (SUBSCRIPTION_STATUS_LABELS[sub.status] || null) : null
                       const days = activity ? getActivityDaysOfWeek(activity) : []
                       const plan = (activity && days.length && activity.price)
-                        ? computeBillingPlan(new Date(e.created_at), days, Number(activity.price))
+                        ? computeBillingPlan(new Date(e.terms_accepted_at || e.created_at), days, Number(activity.price))
                         : null
                       const actualCharge = sub ? initialCharges[sub.id] : null
                       return (
