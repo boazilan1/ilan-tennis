@@ -1403,6 +1403,13 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
 
   function formatDate(date) { return formatDateISO(date) }
 
+  // Givat Zeev groups are taught by another coach, so they get their own color.
+  function activityColors(a) {
+    return isExternalLocationName(locations.find(l => l.id === a.location_id)?.name)
+      ? { main: '#be185d', soft: '#fdf2f8', border: '#fbcfe8' }
+      : { main: '#1a472a', soft: '#f0f7f0', border: '#c5ddc5' }
+  }
+
   function startMinutes(timeStr) {
     const m = timeStr?.match(/(\d{1,2}):(\d{2})/)
     return m ? Number(m[1]) * 60 + Number(m[2]) : Infinity
@@ -2327,12 +2334,13 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                           if (type === 'activity') {
                             const isSel = selected?.type === 'activity' && selected.data.id === item.id && formatDate(selected.date) === formatDate(date)
                             const cnt = getSlotCounts(item, date)
+                            const c = activityColors(item)
                             return (
                               <button key={`a-${item.id}`} onClick={() => openActivity(item, date)} style={{
-                                background: isSel ? '#1a472a' : '#f0f7f0', color: isSel ? '#fff' : '#1a472a',
-                                border: isSel ? 'none' : '1px solid #c5ddc5',
+                                background: isSel ? c.main : c.soft, color: isSel ? '#fff' : c.main,
+                                border: isSel ? 'none' : `1px solid ${c.border}`,
                                 borderRadius: '10px', padding: '8px 14px', cursor: 'pointer', textAlign: 'right',
-                                boxShadow: isSel ? '0 4px 12px rgba(26,71,42,0.25)' : 'none',
+                                boxShadow: isSel ? `0 4px 12px ${c.main}40` : 'none',
                               }}>
                                 <div style={{ fontSize: '13px', fontWeight: '700' }}>{item.name}</div>
                                 {item.time && <div style={{ fontSize: '11px', opacity: 0.75, marginTop: '1px' }}>🕐 {item.time}</div>}
@@ -2456,7 +2464,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                             const isSel = selected?.type === type
                               && (type === 'trial' ? selected.data.time_slot === id : selected.data.id === id)
                               && formatDate(selected.date) === formatDate(date)
-                            const colors = type === 'activity' ? ['#1a472a', '#f0f7f0'] : type === 'event' ? ['#7c3aed', '#f5f3ff'] : type === 'privateSlot' ? ['#0e7490', '#ecfeff'] : ['#b45309', '#fffbeb']
+                            const colors = type === 'activity' ? [activityColors(item).main, activityColors(item).soft] : type === 'event' ? ['#7c3aed', '#f5f3ff'] : type === 'privateSlot' ? ['#0e7490', '#ecfeff'] : ['#b45309', '#fffbeb']
                             const onClick = type === 'activity' ? () => openActivity(item, date) : type === 'event' ? () => openAdminEvent(item, date) : type === 'privateSlot' ? () => openPrivateSlot(item, date) : () => openTrialSlot(item, date)
                             return (
                               <button key={id} onClick={onClick} style={{
@@ -2492,7 +2500,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
           {/* Panel header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px' }}>
             <div>
-              <div style={{ fontWeight: '800', color: selected.type === 'event' ? '#7c3aed' : selected.type === 'trial' ? '#b45309' : selected.type === 'privateSlot' ? '#0e7490' : '#1a472a', fontSize: '17px' }}>
+              <div style={{ fontWeight: '800', color: selected.type === 'event' ? '#7c3aed' : selected.type === 'trial' ? '#b45309' : selected.type === 'privateSlot' ? '#0e7490' : activityColors(selected.data).main, fontSize: '17px' }}>
                 {selected.type === 'event' ? selected.data.title : selected.type === 'trial' ? `🎾 שיעור ניסיון · ${selected.data.time_slot}` : selected.type === 'privateSlot' ? `🎾 אימון פרטי · ${formatTimeRange(selected.data.time, selected.data.duration_minutes)}${selected.data.template_id ? ' 🔁' : ''}` : selected.data.name}
               </div>
               {selected.type === 'trial' && (
