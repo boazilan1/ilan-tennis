@@ -1433,8 +1433,9 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
   const placeColors = item => PLACE_COLORS[locations.find(l => l.id === item.location_id)?.name]
   const activityColors = a => placeColors(a) || { main: '#1a472a', soft: '#f0f7f0', border: '#c5ddc5' }
   const slotColors = slot => placeColors(slot) || { main: '#0e7490', soft: '#ecfeff', border: '#a5f3fc' }
-  // A weekly private lesson is colored like a private lesson, not like a personal event.
-  const eventColors = ev => isFixedLesson(ev)
+  // A weekly private lesson is colored like a private lesson, not like a personal
+  // event; so is any event at a place that has its own color.
+  const eventColors = ev => isFixedLesson(ev) || PLACE_COLORS[ev.description]
     ? slotColors({ location_id: locations.find(l => l.name === ev.description)?.id })
     : { main: '#7c3aed', soft: '#f5f3ff', border: '#ddd9fe' }
 
