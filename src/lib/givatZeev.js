@@ -19,7 +19,9 @@ export const GZ_NOTE = 'גבעת זאב — מעקב נוכחות בלבד'
 
 // The tracked children are stored as players owned by the admin's account; the
 // admin's own pages (personal area, registration, private lessons) shouldn't list them.
-export const withoutTrackedChildren = rows => (rows || []).filter(p => p.notes !== GZ_NOTE)
+// The same goes for the children of the Amindav group, added by hand.
+const AMINADAV_GROUP_NOTE = 'קבוצת א׳–ב׳ בעמינדב'
+export const withoutTrackedChildren = rows => (rows || []).filter(p => p.notes !== GZ_NOTE && !p.notes?.startsWith(AMINADAV_GROUP_NOTE))
 
 export const DAYS_HE = {
   sunday: 'ראשון', monday: 'שני', tuesday: 'שלישי',
