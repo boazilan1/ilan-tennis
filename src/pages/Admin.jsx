@@ -1234,9 +1234,20 @@ function inviteMessage({ name, slotDate, time, duration, location, price, link }
     : `היי ${name}, הוזמנת לאימון טניס פרטי עם בועז 🎾\n${details}\nלתשלום ואישור האימון: ${link}`
 }
 
-// A trainee's weekly private lesson: a recurring event titled this way, with
-// that one trainee in its list. Marking them present records and bills the lesson.
+// A trainee's weekly private lesson: a recurring event titled this way.
+// "אימון פרטי — שם" asks the one trainee in its list for payment; a title that
+// goes on with a program, e.g. "אימון פרטי — שם · שיקומי · ₪200", records the
+// lesson for that program instead (the trainee needs no site account).
 const isFixedLesson = ev => ev.is_recurring && ev.title.startsWith('אימון פרטי')
+
+function fixedLessonDetails(title) {
+  const [name, ...tags] = title.replace(/^אימון פרטי\s*—\s*/, '').split('·').map(t => t.trim())
+  return {
+    name,
+    program: PRIVATE_PROGRAMS.find(p => tags.includes(p)) || null,
+    price: Number(tags.find(t => t.startsWith('₪'))?.slice(1)) || null,
+  }
+}
 
 // Sends the payment message from the admin's own phone: WhatsApp / SMS open
 // with the text already filled in, so there's no SMS provider to pay for.
@@ -1422,6 +1433,10 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
   const placeColors = item => PLACE_COLORS[locations.find(l => l.id === item.location_id)?.name]
   const activityColors = a => placeColors(a) || { main: '#1a472a', soft: '#f0f7f0', border: '#c5ddc5' }
   const slotColors = slot => placeColors(slot) || { main: '#0e7490', soft: '#ecfeff', border: '#a5f3fc' }
+  // A weekly private lesson is colored like a private lesson, not like a personal event.
+  const eventColors = ev => isFixedLesson(ev)
+    ? slotColors({ location_id: locations.find(l => l.name === ev.description)?.id })
+    : { main: '#7c3aed', soft: '#f5f3ff', border: '#ddd9fe' }
 
   function startMinutes(timeStr) {
     const m = timeStr?.match(/(\d{1,2}):(\d{2})/)
@@ -1684,31 +1699,39 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
     setSavingEvent(false)
   }
 
-  // Records the arrival, opens that date's lesson and leaves it on screen with
-  // the WhatsApp payment message ready to send.
-  async function billFixedLesson(playerId) {
+  // Records the arrival and opens that date's lesson: with the WhatsApp payment
+  // message ready to send, or as a program lesson that asks for nothing.
+  async function recordFixedLesson(playerId) {
     const ev = selected.data
     const date = selected.date
     const dateStr = formatDate(date)
+    const { name, program, price: titlePrice } = fixedLessonDetails(ev.title)
     const player = allPlayers.find(p => p.id === playerId)
     const [start, end] = ev.time.split('-').map(t => t.trim())
     setBillingLesson(true)
-    const { data: custom } = await supabase.from('player_private_prices')
-      .select('price_per_lesson').eq('player_id', playerId).maybeSingle()
-    const price = custom ? Number(custom.price_per_lesson) : Number(EMPTY_SLOT_FORM.price)
+    let price = titlePrice
+    if (!price && player) {
+      const { data: custom } = await supabase.from('player_private_prices')
+        .select('price_per_lesson').eq('player_id', player.id).maybeSingle()
+      price = custom && Number(custom.price_per_lesson)
+    }
+    price ||= Number(EMPTY_SLOT_FORM.price)
     const { data: slot, error: slotError } = await supabase.from('private_slots').insert({
       slot_date: dateStr, time: start, duration_minutes: startMinutes(end) - startMinutes(start), price,
       location_id: locations.find(l => l.name === ev.description)?.id || null, status: 'booked',
     }).select().single()
     if (slotError) { alert('האימון לא נשמר, נסו שוב'); setBillingLesson(false); return }
-    const { error: bookingError } = await supabase.from('private_slot_bookings')
-      .insert({ slot_id: slot.id, player_id: playerId, user_id: player?.user_id, payment_method: 'immediate', status: 'pending', price })
+    const { error: bookingError } = await supabase.from('private_slot_bookings').insert({
+      slot_id: slot.id, price,
+      ...(player ? { player_id: player.id, user_id: player.user_id } : { guest_name: name }),
+      ...(program ? { payment_method: 'program', program, status: 'active' } : { payment_method: 'immediate', status: 'pending' }),
+    })
     if (bookingError) {
       await supabase.from('private_slots').delete().eq('id', slot.id)
       alert('האימון לא נשמר, נסו שוב'); setBillingLesson(false); return
     }
-    await supabase.from('admin_event_players').upsert({ event_id: ev.id, player_id: playerId, event_date: dateStr, present: true }, { onConflict: 'event_id,player_id,event_date' })
-    setSlotNames(prev => ({ ...prev, [slot.id]: player?.name }))
+    if (player) await supabase.from('admin_event_players').upsert({ event_id: ev.id, player_id: player.id, event_date: dateStr, present: true }, { onConflict: 'event_id,player_id,event_date' })
+    setSlotNames(prev => ({ ...prev, [slot.id]: player?.name || name }))
     setPrivateSlots(prev => [...prev, slot])
     setBillingLesson(false)
     openPrivateSlot(slot, date)
@@ -2411,12 +2434,13 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                           if (type === 'event') {
                             const isSel = selected?.type === 'event' && selected.data.id === item.id && formatDate(selected.date) === formatDate(date)
                             const st = STATUS_EVENT[item.status] || STATUS_EVENT.scheduled
+                            const c = eventColors(item)
                             return (
                               <button key={`e-${item.id}`} onClick={() => openAdminEvent(item, date)} style={{
-                                background: isSel ? '#7c3aed' : '#f5f3ff', color: isSel ? '#fff' : '#7c3aed',
-                                border: isSel ? 'none' : '1px solid #ddd9fe',
+                                background: isSel ? c.main : c.soft, color: isSel ? '#fff' : c.main,
+                                border: isSel ? 'none' : `1px solid ${c.border}`,
                                 borderRadius: '10px', padding: '8px 14px', cursor: 'pointer', textAlign: 'right',
-                                boxShadow: isSel ? '0 4px 12px rgba(124,58,237,0.3)' : 'none',
+                                boxShadow: isSel ? `0 4px 12px ${c.main}4d` : 'none',
                               }}>
                                 <div style={{ fontSize: '13px', fontWeight: '700' }}>{item.title}</div>
                                 <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>
@@ -2516,7 +2540,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                             const isSel = selected?.type === type
                               && (type === 'trial' ? selected.data.time_slot === id : selected.data.id === id)
                               && formatDate(selected.date) === formatDate(date)
-                            const colors = type === 'activity' ? [activityColors(item).main, activityColors(item).soft] : type === 'event' ? ['#7c3aed', '#f5f3ff'] : type === 'privateSlot' ? [slotColors(item).main, slotColors(item).soft] : ['#b45309', '#fffbeb']
+                            const colors = type === 'activity' ? [activityColors(item).main, activityColors(item).soft] : type === 'event' ? [eventColors(item).main, eventColors(item).soft] : type === 'privateSlot' ? [slotColors(item).main, slotColors(item).soft] : ['#b45309', '#fffbeb']
                             const onClick = type === 'activity' ? () => openActivity(item, date) : type === 'event' ? () => openAdminEvent(item, date) : type === 'privateSlot' ? () => openPrivateSlot(item, date) : () => openTrialSlot(item, date)
                             return (
                               <button key={id} onClick={onClick} style={{
@@ -2552,7 +2576,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
           {/* Panel header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px' }}>
             <div>
-              <div style={{ fontWeight: '800', color: selected.type === 'event' ? '#7c3aed' : selected.type === 'trial' ? '#b45309' : selected.type === 'privateSlot' ? slotColors(selected.data).main : activityColors(selected.data).main, fontSize: '17px' }}>
+              <div style={{ fontWeight: '800', color: selected.type === 'event' ? eventColors(selected.data).main : selected.type === 'trial' ? '#b45309' : selected.type === 'privateSlot' ? slotColors(selected.data).main : activityColors(selected.data).main, fontSize: '17px' }}>
                 {selected.type === 'event' ? selected.data.title : selected.type === 'trial' ? `🎾 שיעור ניסיון · ${selected.data.time_slot}` : selected.type === 'privateSlot' ? `🎾 אימון פרטי · ${formatTimeRange(selected.data.time, selected.data.duration_minutes)}${selected.data.template_id ? ' 🔁' : ''}` : selected.data.name}
               </div>
               {selected.type === 'trial' && (
@@ -2919,11 +2943,13 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
           {selected.type === 'event' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
 
-              {isFixedLesson(selected.data) && !loadingEventPlayers && eventRoster.size === 1 && (
-                <button onClick={() => billFixedLesson([...eventRoster][0])} disabled={billingLesson} style={{
+              {isFixedLesson(selected.data) && !loadingEventPlayers && (eventRoster.size === 1 || (eventRoster.size === 0 && fixedLessonDetails(selected.data.title).program)) && (
+                <button onClick={() => recordFixedLesson([...eventRoster][0])} disabled={billingLesson} style={{
                   background: '#16a34a', color: '#fff', border: 'none', borderRadius: '12px', padding: '14px',
                   cursor: 'pointer', fontWeight: '700', fontSize: '15px', opacity: billingLesson ? 0.6 : 1,
-                }}>{billingLesson ? 'שומר...' : '✓ הגיע/ה — לשליחת דרישת תשלום'}</button>
+                }}>{billingLesson ? 'שומר...' : fixedLessonDetails(selected.data.title).program
+                  ? `✓ הגיע/ה — רישום (${fixedLessonDetails(selected.data.title).program})`
+                  : '✓ הגיע/ה — לשליחת דרישת תשלום'}</button>
               )}
 
               {/* 1. Attendance — FIRST */}
