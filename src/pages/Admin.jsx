@@ -1228,8 +1228,15 @@ function payLinkFor(bookingId) {
 
 function inviteMessage({ name, slotDate, time, duration, location, price, link }) {
   const when = new Date(slotDate).toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'numeric' })
-  return `היי ${name}, הוזמנת לאימון טניס פרטי עם בועז 🎾\n${when} בשעה ${formatTimeRange(time, duration)}${location ? `\n📍 ${location}` : ''}\nמחיר: ₪${price}\nלתשלום ואישור האימון: ${link}`
+  const details = `${when} בשעה ${formatTimeRange(time, duration)}${location ? `\n📍 ${location}` : ''}\nמחיר: ₪${price}`
+  return slotDate <= formatDateISO(new Date())
+    ? `היי, מצרף קישור לתשלום על האימון הפרטי של ${name} 🎾\n${details}\nלתשלום: ${link}`
+    : `היי ${name}, הוזמנת לאימון טניס פרטי עם בועז 🎾\n${details}\nלתשלום ואישור האימון: ${link}`
 }
+
+// A trainee's weekly private lesson: a recurring event titled this way, with
+// that one trainee in its list. Marking them present records and bills the lesson.
+const isFixedLesson = ev => ev.is_recurring && ev.title.startsWith('אימון פרטי')
 
 // Sends the payment message from the admin's own phone: WhatsApp / SMS open
 // with the text already filled in, so there's no SMS provider to pay for.
@@ -1271,6 +1278,8 @@ function CalendarTab({ seed, onSeedUsed }) {
   const [trialSignups, setTrialSignups] = useState([])
   const [enrollCounts, setEnrollCounts] = useState({})
   const [privateSlots, setPrivateSlots] = useState([])
+  const [slotNames, setSlotNames] = useState({})
+  const [billingLesson, setBillingLesson] = useState(false)
   const [locations, setLocations] = useState([])
   const [showSlotForm, setShowSlotForm] = useState(false)
   const [slotForm, setSlotForm] = useState(EMPTY_SLOT_FORM)
@@ -1339,7 +1348,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
   }, [])
 
   async function fetchAll() {
-    const [actRes, evRes, playerRes, trialRes, enrollRes, slotRes, locRes, closedRes, profileRes] = await Promise.all([
+    const [actRes, evRes, playerRes, trialRes, enrollRes, slotRes, locRes, closedRes, profileRes, bookedRes] = await Promise.all([
       supabase.from('activities').select('*'),
       supabase.from('admin_events').select('*').order('created_at'),
       supabase.from('players').select('id, name, birth_year, user_id').order('name'),
@@ -1349,7 +1358,9 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
       supabase.from('locations').select('*').order('sort_order'),
       supabase.from('closed_days').select('*'),
       supabase.from('profiles').select('id, full_name, phone, email, role, created_at'),
+      supabase.from('private_slot_bookings').select('slot_id, guest_name, player:players(name)').neq('status', 'cancelled'),
     ])
+    if (bookedRes.data) setSlotNames(Object.fromEntries(bookedRes.data.map(b => [b.slot_id, b.player?.name || b.guest_name])))
     if (profileRes.data) setAllProfiles(profileRes.data)
     if (actRes.data) setActivities(actRes.data)
     if (evRes.data) setAdminEvents(evRes.data)
@@ -1464,6 +1475,10 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
     const dateStr = formatDate(date)
     return adminEvents.filter(ev => {
       if (ev.end_date && dateStr > ev.end_date) return false
+      // A weekly lesson starts the day it was set up, and gives way to the real
+      // lesson once that date's is recorded.
+      if (isFixedLesson(ev) && (dateStr < ev.created_at.slice(0, 10)
+        || privateSlots.some(sl => sl.slot_date === dateStr && startMinutes(sl.time) === startMinutes(ev.time)))) return false
       return (ev.is_recurring && ev.day_of_week === dayKey) || (!ev.is_recurring && ev.event_date === dateStr)
     })
   }
@@ -1663,6 +1678,36 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
     setAdminEvents(prev => prev.map(ev => ev.id === selected.data.id ? { ...ev, notes: eventNotes, status: eventStatus } : ev))
     setSelected(prev => ({ ...prev, data: { ...prev.data, notes: eventNotes, status: eventStatus } }))
     setSavingEvent(false)
+  }
+
+  // Records the arrival, opens that date's lesson and leaves it on screen with
+  // the WhatsApp payment message ready to send.
+  async function billFixedLesson(playerId) {
+    const ev = selected.data
+    const date = selected.date
+    const dateStr = formatDate(date)
+    const player = allPlayers.find(p => p.id === playerId)
+    const [start, end] = ev.time.split('-').map(t => t.trim())
+    setBillingLesson(true)
+    const { data: custom } = await supabase.from('player_private_prices')
+      .select('price_per_lesson').eq('player_id', playerId).maybeSingle()
+    const price = custom ? Number(custom.price_per_lesson) : Number(EMPTY_SLOT_FORM.price)
+    const { data: slot, error: slotError } = await supabase.from('private_slots').insert({
+      slot_date: dateStr, time: start, duration_minutes: startMinutes(end) - startMinutes(start), price,
+      location_id: locations.find(l => l.name === ev.description)?.id || null, status: 'booked',
+    }).select().single()
+    if (slotError) { alert('האימון לא נשמר, נסו שוב'); setBillingLesson(false); return }
+    const { error: bookingError } = await supabase.from('private_slot_bookings')
+      .insert({ slot_id: slot.id, player_id: playerId, user_id: player?.user_id, payment_method: 'immediate', status: 'pending', price })
+    if (bookingError) {
+      await supabase.from('private_slots').delete().eq('id', slot.id)
+      alert('האימון לא נשמר, נסו שוב'); setBillingLesson(false); return
+    }
+    await supabase.from('admin_event_players').upsert({ event_id: ev.id, player_id: playerId, event_date: dateStr, present: true }, { onConflict: 'event_id,player_id,event_date' })
+    setSlotNames(prev => ({ ...prev, [slot.id]: player?.name }))
+    setPrivateSlots(prev => [...prev, slot])
+    setBillingLesson(false)
+    openPrivateSlot(slot, date)
   }
 
   async function toggleEventPlayer(playerId) {
@@ -2402,7 +2447,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                               borderRadius: '10px', padding: '8px 14px', cursor: 'pointer', textAlign: 'right',
                               boxShadow: isSel ? `0 4px 12px ${c.main}4d` : 'none',
                             }}>
-                              <div style={{ fontSize: '13px', fontWeight: '700' }}>🎾 אימון פרטי{item.template_id ? ' 🔁' : ''}</div>
+                              <div style={{ fontSize: '13px', fontWeight: '700' }}>🎾 {slotNames[item.id] || 'אימון פרטי'}{item.template_id ? ' 🔁' : ''}</div>
                               <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>🕐 {formatTimeRange(item.time, item.duration_minutes)}</div>
                               {item.location_id && locations.find(l => l.id === item.location_id) && (
                                 <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>📍 {locations.find(l => l.id === item.location_id).name}</div>
@@ -2869,6 +2914,13 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
           {/* ── Event panel ── */}
           {selected.type === 'event' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+
+              {isFixedLesson(selected.data) && !loadingEventPlayers && eventRoster.size === 1 && (
+                <button onClick={() => billFixedLesson([...eventRoster][0])} disabled={billingLesson} style={{
+                  background: '#16a34a', color: '#fff', border: 'none', borderRadius: '12px', padding: '14px',
+                  cursor: 'pointer', fontWeight: '700', fontSize: '15px', opacity: billingLesson ? 0.6 : 1,
+                }}>{billingLesson ? 'שומר...' : '✓ הגיע/ה — לשליחת דרישת תשלום'}</button>
+              )}
 
               {/* 1. Attendance — FIRST */}
               <div>
