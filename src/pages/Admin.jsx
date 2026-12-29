@@ -1475,10 +1475,14 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
     const dateStr = formatDate(date)
     return adminEvents.filter(ev => {
       if (ev.end_date && dateStr > ev.end_date) return false
-      // A weekly lesson starts the day it was set up, and gives way to the real
-      // lesson once that date's is recorded.
-      if (isFixedLesson(ev) && (dateStr < ev.created_at.slice(0, 10)
-        || privateSlots.some(sl => sl.slot_date === dateStr && startMinutes(sl.time) === startMinutes(ev.time)))) return false
+      // A weekly lesson shows from the week it was set up, so an arrival can be
+      // marked after the fact, and gives way to the real lesson once that
+      // date's is recorded.
+      if (isFixedLesson(ev)) {
+        const made = new Date(ev.created_at)
+        const firstDay = formatDate(new Date(made.getFullYear(), made.getMonth(), made.getDate() - made.getDay()))
+        if (dateStr < firstDay || privateSlots.some(sl => sl.slot_date === dateStr && startMinutes(sl.time) === startMinutes(ev.time))) return false
+      }
       return (ev.is_recurring && ev.day_of_week === dayKey) || (!ev.is_recurring && ev.event_date === dateStr)
     })
   }
