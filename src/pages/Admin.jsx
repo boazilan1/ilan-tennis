@@ -1237,8 +1237,11 @@ function inviteMessage({ name, slotDate, time, duration, location, price, link }
 // A trainee's weekly private lesson: a recurring event titled this way.
 // "אימון פרטי — שם" asks the one trainee in its list for payment; a title that
 // goes on with a program, e.g. "אימון פרטי — שם · שיקומי · ₪200", records the
-// lesson for that program instead (the trainee needs no site account).
+// lesson for that program instead (the trainee needs no site account). Program
+// and price are not shown in the calendar.
 const isFixedLesson = ev => ev.is_recurring && ev.title.startsWith('אימון פרטי')
+
+const eventTitle = ev => isFixedLesson(ev) ? `אימון פרטי — ${fixedLessonDetails(ev.title).name}` : ev.title
 
 function fixedLessonDetails(title) {
   const [name, ...tags] = title.replace(/^אימון פרטי\s*—\s*/, '').split('·').map(t => t.trim())
@@ -1491,14 +1494,11 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
     const dateStr = formatDate(date)
     return adminEvents.filter(ev => {
       if (ev.end_date && dateStr > ev.end_date) return false
-      // A weekly lesson shows from the week it was set up, so an arrival can be
-      // marked after the fact, and gives way to the real lesson once that
-      // date's is recorded.
-      if (isFixedLesson(ev)) {
-        const made = new Date(ev.created_at)
-        const firstDay = formatDate(new Date(made.getFullYear(), made.getMonth(), made.getDate() - made.getDay()))
-        if (dateStr < firstDay || privateSlots.some(sl => sl.slot_date === dateStr && startMinutes(sl.time) === startMinutes(ev.time))) return false
-      }
+      // A weekly lesson shows from the start of the month it was set up, so
+      // arrivals can be filled in after the fact, and gives way to the real
+      // lesson once that date's is recorded.
+      if (isFixedLesson(ev) && (dateStr < `${ev.created_at.slice(0, 7)}-01`
+        || privateSlots.some(sl => sl.slot_date === dateStr && startMinutes(sl.time) === startMinutes(ev.time)))) return false
       return (ev.is_recurring && ev.day_of_week === dayKey) || (!ev.is_recurring && ev.event_date === dateStr)
     })
   }
@@ -2443,7 +2443,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                                 borderRadius: '10px', padding: '8px 14px', cursor: 'pointer', textAlign: 'right',
                                 boxShadow: isSel ? `0 4px 12px ${c.main}4d` : 'none',
                               }}>
-                                <div style={{ fontSize: '13px', fontWeight: '700' }}>{item.title}</div>
+                                <div style={{ fontSize: '13px', fontWeight: '700' }}>{eventTitle(item)}</div>
                                 <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>
                                   {item.time && `🕐 ${item.time}  `}
                                   <span style={{ color: isSel ? 'rgba(255,255,255,0.85)' : st.color }}>{st.label}</span>
@@ -2481,7 +2481,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                               {item.location_id && locations.find(l => l.id === item.location_id) && (
                                 <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>📍 {locations.find(l => l.id === item.location_id).name}</div>
                               )}
-                              <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>{item.price > 0 && `₪${item.price} · `}{statusLabel}</div>
+                              <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '1px' }}>{statusLabel}</div>
                             </button>
                           )
                         })}
@@ -2522,7 +2522,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
                     const daySlots = inMonth ? privateSlots.filter(s => s.slot_date === formatDate(date)) : []
                     const allItems = [
                       ...dayActivities.map(a => ({ type: 'activity', item: a, id: a.id, label: a.name, sortKey: startMinutes(a.time) })),
-                      ...dayEvents.map(ev => ({ type: 'event', item: ev, id: ev.id, label: ev.title, sortKey: startMinutes(ev.time) })),
+                      ...dayEvents.map(ev => ({ type: 'event', item: ev, id: ev.id, label: eventTitle(ev), sortKey: startMinutes(ev.time) })),
                       ...dayTrials.map(slot => ({ type: 'trial', item: slot, id: slot.time_slot, label: `🎾 ${slot.time_slot}`, sortKey: startMinutes(slot.time_slot) })),
                       ...daySlots.map(slot => ({ type: 'privateSlot', item: slot, id: slot.id, label: `🎾 ${slot.time}`, sortKey: startMinutes(slot.time) })),
                     ].sort((a, b) => a.sortKey - b.sortKey)
@@ -2578,7 +2578,7 @@ const [addPlayerSearch, setAddPlayerSearch] = useState('')
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '18px' }}>
             <div>
               <div style={{ fontWeight: '800', color: selected.type === 'event' ? eventColors(selected.data).main : selected.type === 'trial' ? '#b45309' : selected.type === 'privateSlot' ? slotColors(selected.data).main : activityColors(selected.data).main, fontSize: '17px' }}>
-                {selected.type === 'event' ? selected.data.title : selected.type === 'trial' ? `🎾 שיעור ניסיון · ${selected.data.time_slot}` : selected.type === 'privateSlot' ? `🎾 אימון פרטי · ${formatTimeRange(selected.data.time, selected.data.duration_minutes)}${selected.data.template_id ? ' 🔁' : ''}` : selected.data.name}
+                {selected.type === 'event' ? eventTitle(selected.data) : selected.type === 'trial' ? `🎾 שיעור ניסיון · ${selected.data.time_slot}` : selected.type === 'privateSlot' ? `🎾 אימון פרטי · ${formatTimeRange(selected.data.time, selected.data.duration_minutes)}${selected.data.template_id ? ' 🔁' : ''}` : selected.data.name}
               </div>
               {selected.type === 'trial' && (
                 <div style={{ fontSize: '12px', color: '#b45309', marginTop: '2px' }}>{selected.data.age_group}</div>
